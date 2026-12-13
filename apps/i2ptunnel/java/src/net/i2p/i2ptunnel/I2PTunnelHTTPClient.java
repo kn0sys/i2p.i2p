@@ -13,10 +13,11 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.StringTokenizer;
-import java.util.concurrent.ConcurrentHashMap;
 
 import net.i2p.I2PAppContext;
 import net.i2p.I2PException;
@@ -43,7 +44,9 @@ import net.i2p.util.DNSOverHTTPS;
 import net.i2p.util.EventDispatcher;
 import net.i2p.util.InternalSocket;
 import net.i2p.util.Log;
+import net.i2p.util.LHMCache;
 import net.i2p.util.PortMapper;
+import net.i2p.util.SystemVersion;
 
 /**
  * Act as a mini HTTP proxy, handling various different types of requests,
@@ -78,11 +81,17 @@ import net.i2p.util.PortMapper;
  */
 public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runnable {
 
+    // Longest valid Destination Base64. In sync with the private AddressBook.MAX_DEST_LENGTH,
+    private static final int MAX_AHELPER_LENGTH = 616;
+
+    private static final int MAX_HOSTS = SystemVersion.isSlow() ? 64 : 256;
+
     /**
-     *  Map of hostname to base64 destination for destinations collected
-     *  via address helper links
-     */
-    private final ConcurrentHashMap<String, String> addressHelpers = new ConcurrentHashMap<String, String>(8);
+    *  Map of hostname to base64 destination for destinations collected
+    *  via address helper links
+    */
+    private final Map<String, String> addressHelpers =
+        Collections.synchronizedMap(new LHMCache<String, String>(MAX_HOSTS));
 
     /**
      *  Used to protect actions via http://proxy.i2p/
@@ -750,7 +759,14 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                                     if(host == null || "i2p".equals(host)) {
                                         // Host lookup failed - resolvable only with addresshelper
                                         // Store in local HashMap unless there is conflict
-                                        String old = addressHelpers.putIfAbsent(destination.toLowerCase(Locale.US), ahelperKey);
+                                        String old = null;
+                                        // bound to max dest length, so we do not put any "junk" within the map.
+                                        // overly long helpers now return a "400" dest not found and we do not store within the map.
+                                        if(ahelperKey.length() <= MAX_AHELPER_LENGTH) {
+                                            old = addressHelpers.putIfAbsent(destination.toLowerCase(Locale.US), ahelperKey);
+                                        } else {
+                                            old = addressHelpers.get(destination.toLowerCase(Locale.US));
+                                        }
                                         ahelperNew = old == null;
                                         // inr address helper links without trailing '=', so omit from comparison
                                         if ((!ahelperNew) && !old.replace("=", "").equals(ahelperKey.replace("=", ""))) {
@@ -871,8 +887,7 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
 
                     // end of (host endsWith(".i2p"))
 
-                    } else if(hostLowerCase.equals("localhost") || host.equals("127.0.0.1") ||
-                            host.startsWith("192.168.") || host.equals("[::1]")) {
+                    } else if(hostLowerCase.equals("localhost") || isBlockedIPv4(host)) {
                         // if somebody is trying to get to 192.168.example.com, oh well
                         try {
                             out.write(getErrorPage("localhost", ERR_LOCALHOST).getBytes("UTF-8"));
@@ -989,7 +1004,7 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                 // end first line processing
 
                 } else {
-                    if (lowercaseLine.startsWith("connection: ")) {
+                    if (lowercaseLine.startsWith("connection:")) {
                         if (lowercaseLine.contains("upgrade")) {
                             // pass through for websocket
                             preserveConnectionHeader = true;
@@ -1005,26 +1020,26 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                                 keepalive = false;
                             continue;
                         }
-                    } else if (lowercaseLine.startsWith("keep-alive: ") ||
-                               lowercaseLine.startsWith("proxy-connection: ")) {
+                    } else if (lowercaseLine.startsWith("keep-alive:") ||
+                               lowercaseLine.startsWith("proxy-connection:")) {
                         if (lowercaseLine.contains("close"))
                             keepalive = false;
                         continue;
-                    } else if (lowercaseLine.startsWith("host: ") && !usingWWWProxy && !usingInternalOutproxy) {
+                    } else if (lowercaseLine.startsWith("host:") && !usingWWWProxy && !usingInternalOutproxy) {
                         // Note that we only pass the original Host: line through to the outproxy
                         // But we don't create a Host: line if it wasn't sent to us
                         line = "Host: " + host;
                         if (_log.shouldDebug()) {
                             _log.debug(getPrefix(requestId) + "Setting host = " + host);
                         }
-                    } else if(lowercaseLine.startsWith("user-agent: ")) {
+                    } else if(lowercaseLine.startsWith("user-agent:")) {
                         // save for deciding whether to offer address book form
-                        userAgent = lowercaseLine.substring(12);
+                        userAgent = lowercaseLine.substring(11).trim();
                         if(!Boolean.parseBoolean(getTunnel().getClientOptions().getProperty(PROP_USER_AGENT))) {
                             line = null;
                             continue;
                         }
-                    } else if(lowercaseLine.startsWith("accept: ")) {
+                    } else if(lowercaseLine.startsWith("accept:")) {
                         if (!Boolean.parseBoolean(getTunnel().getClientOptions().getProperty(PROP_ACCEPT))) {
                             // Replace with a standard one if possible
                             boolean html = lowercaseLine.indexOf("text/html") > 0;
@@ -1045,15 +1060,15 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                         // strip the accept-blah headers, as they vary dramatically from
                         // browser to browser
                         // But allow Accept-Encoding: gzip, deflate
-                        if (lowercaseLine.startsWith("accept-encoding: ")) {
+                        if (lowercaseLine.startsWith("accept-encoding:")) {
                             allowGzip = lowercaseLine.contains("gzip");
                         } else if (!Boolean.parseBoolean(getTunnel().getClientOptions().getProperty(PROP_ACCEPT))) {
                             line = null;
                             continue;
                         }
-                    } else if (lowercaseLine.startsWith("referer: ")) {
+                    } else if (lowercaseLine.startsWith("referer:")) {
                         // save for address helper form below
-                        referer = line.substring(9);
+                        referer = line.substring(8).trim();
                         if (!Boolean.parseBoolean(getTunnel().getClientOptions().getProperty(PROP_REFERER))) {
                             try {
                                 // Either strip or rewrite the referer line
@@ -1082,25 +1097,25 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                                 continue; // completely strip the line
                             }
                         } // else allow
-                    } else if(lowercaseLine.startsWith("via: ") &&
+                    } else if(lowercaseLine.startsWith("via:") &&
                             !Boolean.parseBoolean(getTunnel().getClientOptions().getProperty(PROP_VIA))) {
                         //line = "Via: i2p";
                         line = null;
                         continue; // completely strip the line
-                    } else if(lowercaseLine.startsWith("from: ")) {
+                    } else if(lowercaseLine.startsWith("from:")) {
                         //line = "From: i2p";
                         line = null;
                         continue; // completely strip the line
-                    } else if(lowercaseLine.startsWith("authorization: ntlm ")) {
+                    } else if(lowercaseLine.startsWith("authorization:") && lowercaseLine.contains("ntlm")) {
                         // Block Windows NTLM after 401
                         line = null;
                         continue;
-                    } else if(lowercaseLine.startsWith("proxy-authorization: ")) {
+                    } else if(lowercaseLine.startsWith("proxy-authorization:")) {
                         // This should be for us. It is a
                         // hop-by-hop header, and we definitely want to block Windows NTLM after a far-end 407.
                         // Response to far-end shouldn't happen, as we
                         // strip Proxy-Authenticate from the response in HTTPResponseOutputStream
-                        authorization = line.substring(21);  // "proxy-authorization: ".length()
+                        authorization = line.substring(20).trim();  // "proxy-authorization:".length()
                         line = null;
                         continue;
                     } else if(lowercaseLine.startsWith("icy")) {
@@ -1570,6 +1585,8 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                                      String targetRequest, String referer) throws IOException {
         if(outs == null)
             return;
+        targetRequest = DataHelper.escapeHTML(targetRequest);
+        referer = DataHelper.escapeHTML(referer);
         String idn = decodeIDNHost(destination);
         Writer out = new BufferedWriter(new OutputStreamWriter(outs, "UTF-8"));
         String header = getErrorPage("ahelper-new", ERR_AHELPER_NEW);
@@ -1636,6 +1653,7 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
                                      String targetRequest) throws IOException {
         if(outs == null)
             return;
+        targetRequest = DataHelper.escapeHTML(targetRequest);
         Writer out = new BufferedWriter(new OutputStreamWriter(outs, "UTF-8"));
         String header = getErrorPage("b32-auth", ERR_DESTINATION_UNKNOWN);
         out.write(header);
@@ -1893,6 +1911,48 @@ public class I2PTunnelHTTPClient extends I2PTunnelHTTPClientBase implements Runn
             }
         }
         return null;
+    }
+
+    /**
+     *  Check if the given ip is a blocked address.
+     *  Blocked addresses include loopback, link-local, and private addresses.
+     *  @param ip the ip to check
+     *  @return true if the ip is a blocked address, false otherwise
+     */
+    private boolean isBlockedIPv4(String ip) {
+        String[] octets = ip.split("\\.", -1);
+        if (octets.length != 4) {
+            return false; // Not a valid IPv4
+        }
+
+        try {
+            int[] parts = new int[4];
+            for (int i = 0; i < 4; i++) {
+                parts[i] = Integer.parseInt(octets[i]);
+                if (parts[i] < 0 || parts[i] > 255) {
+                    return false;
+                }
+            }
+
+            // Loopback: 127.0.0.0/8
+            if (parts[0] == 127) return true;
+
+            // Private: 10.0.0.0/8
+            if (parts[0] == 10) return true;
+
+            // Private: 172.16.0.0/12
+            if (parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+
+            // Private: 192.168.0.0/16
+            if (parts[0] == 192 && parts[1] == 168) return true;
+
+            // Link-local: 169.254.0.0/16
+            if (parts[0] == 169 && parts[1] == 254) return true;
+
+            return false;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
 /****

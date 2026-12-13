@@ -322,7 +322,16 @@ class BuildHandler implements Runnable {
             _log.info(msg.getUniqueId() + ": Handling the reply after " + rtt + ", delayed " + delay + " waiting for " + cfg);
         
         List<Integer> order = cfg.getReplyOrder();
-        BuildReplyHandler.Result statuses[] = _buildReplyHandler.decrypt(msg, cfg, order);
+        BuildReplyHandler.Result statuses[];
+        try {
+            statuses = _buildReplyHandler.decrypt(msg, cfg, order);
+        } catch (RuntimeException re) {
+            // request/reply encryption type mismatch
+            if (_log.shouldWarn())
+                _log.warn("Reply decrypt error", re);
+            _exec.buildComplete(cfg, BAD_RESPONSE);
+            return;
+        }
         if (statuses != null) {
             boolean allAgree = true;
             int allocated = 0;
@@ -370,7 +379,7 @@ class BuildHandler implements Runnable {
                             if (_log.shouldWarn())
                                 _log.warn(msg.getUniqueId() + ": peer replied available: " + avail + "KBps");
                             try {
-                                int av = Integer.parseInt(avail) * 1000;
+                                int av = parseBandwidth(avail);
                                 if (av > 0 && (allocated == 0 || av < allocated))
                                     allocated = av;
                             } catch (NumberFormatException nfe) {}
@@ -939,7 +948,7 @@ class BuildHandler implements Runnable {
                 String smin = props.getProperty(BuildRequestor.PROP_MIN_BW);
                 if (smin != null) {
                     try {
-                        min = 1000 * Integer.parseInt(smin);
+                        min = parseBandwidth(smin);
                     } catch (NumberFormatException nfe) {
                         response = TunnelHistory.TUNNEL_REJECT_BANDWIDTH;
                     }
@@ -947,7 +956,7 @@ class BuildHandler implements Runnable {
                 String sreq = props.getProperty(BuildRequestor.PROP_REQ_BW);
                 if (sreq != null) {
                     try {
-                        rqu = 1000 * Integer.parseInt(sreq);
+                        rqu = parseBandwidth(sreq);
                     } catch (NumberFormatException nfe) {
                         response = TunnelHistory.TUNNEL_REJECT_BANDWIDTH;
                     }
@@ -956,7 +965,7 @@ class BuildHandler implements Runnable {
                     String smax = props.getProperty(BuildRequestor.PROP_MAX_BW);
                     if (smax != null) {
                         try {
-                            ibgwmax = 1000 * Integer.parseInt(smax);
+                            ibgwmax = parseBandwidth(smax);
                         } catch (NumberFormatException nfe) {
                             response = TunnelHistory.TUNNEL_REJECT_BANDWIDTH;
                         }
@@ -1177,6 +1186,18 @@ class BuildHandler implements Runnable {
         }
     }
     
+    /**
+     *  @param value KBps
+     *  @return Bps
+     *  @since 0.9.72
+     */
+    private static int parseBandwidth(String value) throws NumberFormatException {
+        int kbps = Integer.parseInt(value);
+        if (kbps < 0 || kbps > Integer.MAX_VALUE / 1000)
+            throw new NumberFormatException("Tunnel bandwidth out of range");
+        return kbps * 1000;
+    }
+
     public int getInboundBuildQueueSize() {
             return _inboundBuildMessages.size();
     }

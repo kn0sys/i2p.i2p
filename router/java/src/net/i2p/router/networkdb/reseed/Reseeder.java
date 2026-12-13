@@ -58,10 +58,10 @@ public class Reseeder {
     private final ReseedChecker _checker;
 
     // Reject unreasonably big files, because we download into a ByteArrayOutputStream.
-    private static final long MAX_RESEED_RESPONSE_SIZE = 2 * 1024 * 1024;
-    private static final long MAX_SU3_RESPONSE_SIZE = 1024 * 1024;
+    private static final long MAX_RESEED_RESPONSE_SIZE = 512 * 1024;
+    private static final long MAX_SU3_RESPONSE_SIZE = 512 * 1024;
     /** limit to spend on a single host, to avoid getting stuck on one that is seriously overloaded */
-    private static final int MAX_TIME_PER_HOST = 7 * 60 * 1000;
+    private static final int MAX_TIME_PER_HOST = 2 * 60 * 1000;
     private static final long MAX_FILE_AGE = 30*24*60*60*1000L;
     /** Don't disable this! */
     private static final boolean ENABLE_SU3 = true;
@@ -117,6 +117,9 @@ public class Reseeder {
         //
         // https url:port, ending with "/"              // certificates/reseed/      // certificates/ssl/          // notes
         // ----------------------------------           ------------------------     -------------------------     ---------------
+        "https://reseed.tidepeers.org/"       + ',' +   // operator_at_tidepeers.org.crt    // CA
+        "https://reseed2.i2pgit.org/"         + ',' +   // idk_at_stormycloud.org.crt    // CA
+        "https://reseed.kiota.ch/"            + ',' +   // damian.buho_at_proton.me.crt  // CA
         "https://waw01.i2p-reseed.hosted-by.skhron.eu/" + ',' +   // freedompeer_at_skhron.eu  // CA
         "https://sto01.i2p-reseed.hosted-by.skhron.eu/" + ',' +   // freedompeer_at_skhron.eu  // CA
         "https://i2p.ntp.poweredbyberlin.de/" + ',' +   // reseedserver_at_mail.i2p.crt  // CA
@@ -133,7 +136,6 @@ public class Reseeder {
         "https://reseed2.i2p.net/"            + ',' +   // echelon3_at_mail.i2p.crt  // CA
         //"https://banana.incognet.io/"         + ',' +   // rambler_at_mail.i2p.crt   // CA
         "https://reseed.diva.exchange/"       + ',' +   // reseed_at_diva.exchange.crt       // CA
-        "https://reseed.i2pgit.org/"          + ',' +   // hankhill19580_at_gmail.com.crt    // CA
         "https://i2p.novg.net/"               + ',' +   // igor_at_novg.net.crt      // CA                         // Java 8+ only
         "https://i2pseed.creativecowpat.net:8443/" + ',' + // creativecowpat_at_mail.i2p.crt // i2pseed.creativecowpat.net.crt // Java 7+
         "https://reseed.onion.im/"; //            + ',' +   // lazygravy_at_mail.i2p     // CA                         // Java 8+ only
@@ -1012,6 +1014,7 @@ public class Reseeder {
                     else
                         sslget = new SSLEepGet(_context, baos, url.toString(), _sslState);
                 }
+                sslget.setMaxSize(MAX_RESEED_RESPONSE_SIZE);
                 get = sslget;
                 if (_shouldProxySSL && _context.getBooleanProperty(PROP_SPROXY_AUTH_ENABLE)) {
                     String user = _context.getProperty(PROP_SPROXY_USERNAME);
@@ -1037,7 +1040,7 @@ public class Reseeder {
                 get.addHeader("If-Modified-Since", minLastMod);
             }
             get.addStatusListener(ReseedRunner.this);
-            if (get.fetch() && get.getStatusCode() == 200)
+            if (get.fetch(45*1000, MAX_TIME_PER_HOST, -1) && get.getStatusCode() == 200)
                 return baos.toByteArray();
             return null;
         }
@@ -1069,6 +1072,7 @@ public class Reseeder {
                     else
                         sslget = new SSLEepGet(_context, out.getPath(), url.toString(), _sslState);
                 }
+                sslget.setMaxSize(MAX_SU3_RESPONSE_SIZE);
                 get = sslget;
                 if (_shouldProxySSL && _context.getBooleanProperty(PROP_SPROXY_AUTH_ENABLE)) {
                     String user = _context.getProperty(PROP_SPROXY_USERNAME);
@@ -1094,7 +1098,7 @@ public class Reseeder {
                 get.addHeader("If-Modified-Since", minLastMod);
             }
             get.addStatusListener(ReseedRunner.this);
-            if (get.fetch() && get.getStatusCode() == 200)
+            if (get.fetch(45*1000, MAX_TIME_PER_HOST, -1) && get.getStatusCode() == 200)
                 return out;
             out.delete();
             return null;

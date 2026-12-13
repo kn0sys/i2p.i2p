@@ -50,10 +50,7 @@ public class BandwidthManager implements BandwidthListener {
         _log = ctx.logManager().getLog(BandwidthManager.class);
         _up = new SyntheticREDQueue(ctx, upLimit);
         _down = new SyntheticREDQueue(ctx, downLimit);
-        // Allow down limit a little higher based on testing
-        // Allow req limit a little higher still because it uses RED
-        // so it actually kicks in sooner.
-        _req = new SyntheticREDQueue(ctx, downLimit * 110 / 100);
+        _req = new SyntheticREDQueue(ctx, downLimit);
     }
 
     /**
@@ -72,7 +69,7 @@ public class BandwidthManager implements BandwidthListener {
         int limit = (int) Math.min(downLimit, Integer.MAX_VALUE);
         if (limit != getDownBWLimit()) {
             _down = new SyntheticREDQueue(_context, limit);
-            _req = new SyntheticREDQueue(_context, limit * 110 / 100);
+            _req = new SyntheticREDQueue(_context, limit);
         }
     }
 
@@ -131,7 +128,12 @@ public class BandwidthManager implements BandwidthListener {
      * @param peer ignored
      */
     public boolean shouldRequest(Peer peer, int size) {
-        boolean rv = !overDownBWLimit() && _req.offer(size, 1.0f);
+        // We always call both limiters,
+        // so that both the Westwood estimates will be
+        // decayed appropriately in all cases
+        boolean a = _req.offer(size, 1.0f);
+        boolean b = _down.offer(0, 1.0f);
+        boolean rv = a && b;
         if (!rv && _log.shouldWarn())
             _log.warn("Deny requesting " + size + " bytes, download rate " + DataHelper.formatSize(getDownloadRate()) + "Bps" +
                       ", request rate " + DataHelper.formatSize(getRequestRate()) + "Bps");

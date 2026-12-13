@@ -197,6 +197,10 @@ public class Router implements RouterClock.ClockShiftListener {
         // set to false in wrapper.config thru 0.7.10 so we must set it back here.
         // Not in Jetty 7
         //System.setProperty("org.mortbay.util.FileResource.checkAliases", "true");
+
+        // needed for Jetty with Java 28
+        if (System.getProperty("javax.xml.accessExternalSchema") == null)
+            System.setProperty("javax.xml.accessExternalSchema", "file");
     }
     
     /**
@@ -1713,7 +1717,12 @@ public class Router implements RouterClock.ClockShiftListener {
         changeState(State.FINAL_SHUTDOWN_3);
         clearCaches();
         _log.log(Log.CRIT, "Shutdown(" + exitCode + ") complete"  /* , new Exception("Shutdown") */ );
+        boolean waitForGzip = _context.logManager().shouldGzip();
         try { _context.logManager().shutdown(); } catch (Throwable t) { }
+        if (waitForGzip && !_killVMOnEnd) {
+            // ShutdownHook calls setKillVMOnEnd(false)
+            try { Thread.sleep(2000); } catch (InterruptedException ie) {}
+        }
         if (ALLOW_DYNAMIC_KEYS) {
             if (_context.getBooleanProperty(PROP_DYNAMIC_KEYS))
                 killKeys();

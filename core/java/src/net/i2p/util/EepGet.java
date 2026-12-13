@@ -4,6 +4,7 @@ import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -50,7 +51,7 @@ public class EepGet {
     protected final int _proxyPort;
     protected final int _numRetries;
     private final long _minSize; // minimum and maximum acceptable response size, -1 signifies unlimited,
-    private final long _maxSize; // applied both against whole responses and chunks
+    private long _maxSize; // applied both against whole responses and chunks
     protected final String _outputFile;
     protected final OutputStream _outputStream;
     /** url we were asked to fetch */
@@ -198,10 +199,11 @@ public class EepGet {
         String username = null;
         String password = null;
         boolean error = false;
+        long maxSize = 0;
         //
         // note: if you add options, please update installer/resources/man/eepget.1
         //
-        Getopt g = new Getopt("eepget", args, "p:cn:t:e:o:m:l:h:u:x:");
+        Getopt g = new Getopt("eepget", args, "p:cn:t:e:o:m:l:h:u:x:z:");
         try {
             int c;
             while ((c = g.getopt()) != -1) {
@@ -274,6 +276,10 @@ public class EepGet {
                     password = g.getOptarg();
                     break;
 
+                case 'z':
+                    maxSize = Long.parseLong(g.getOptarg());
+                    break;
+
                 case '?':
                 case ':':
                 default:
@@ -314,6 +320,8 @@ public class EepGet {
                 get.addHeader(extra.get(i), extra.get(i + 1));
             }
         }
+        if (maxSize > 0)
+            get.setMaxSize(maxSize);
         if (username != null) {
             if (password == null) {
                 try {
@@ -419,6 +427,7 @@ public class EepGet {
                            "       [-m markSize] (default 1024)\n" +
                            "       [-l lineLen]  (default 40)\n" +
                            "       [-t timeout]  (default 60 sec)\n" +
+                           "       [-z maxSize]\n" +
                            "       [-e etag]\n" +
                            "       [-h headerName=headerValue]\n" +
                            "       [-u username] [-x password] url\n" +
@@ -916,12 +925,12 @@ public class EepGet {
             pusher.start();
         }
 
-        int remaining = (int)_bytesRemaining;
+        long remaining = _bytesRemaining;
         byte buf[] = new byte[16*1024];
         while (_keepFetching && ( (remaining > 0) || !strictSize ) && !_aborted) {
             int toRead = buf.length;
             if (strictSize && toRead > remaining)
-                toRead = remaining;
+                toRead = (int) remaining;
             int read = _proxyIn.read(buf, 0, toRead);
             if (read == -1)
                 break;
@@ -937,7 +946,7 @@ public class EepGet {
                 if (char1 == '\r') {
                     int char2 = _proxyIn.read();
                     if (char2 == '\n') {
-                        remaining = (int) readChunkLength();
+                        remaining = readChunkLength();
                     } else {
                         _out.write(char1);
                         _out.write(char2);
@@ -1273,6 +1282,8 @@ public class EepGet {
                 case '\r':
                     nl++;
                 default:
+                    if (buf.length() >= 16)
+                        throw new IOException("Invalid chunk length [" + buf + "]");
                     buf.append((char)cur);
             }
             
@@ -1285,6 +1296,8 @@ public class EepGet {
             long bytes = Long.parseLong(len, 16);
             //if (_log.shouldLog(Log.DEBUG))
             //    _log.debug("Chunked length: " + bytes);
+            if (bytes < 0)
+                throw new IOException("Invalid chunk length [" + len + "]");
             return bytes;
         } catch (NumberFormatException nfe) {
             throw new IOException("Invalid chunk length [" + len + "]");
@@ -1526,7 +1539,7 @@ public class EepGet {
             buf.append("\r\n");
         }
         if (post)
-            buf.append("Content-length: ").append(_postData.length()).append("\r\n");
+            buf.append("Content-length: ").append(DataHelper.getUTF8(_postData).length).append("\r\n");
         // This will be replaced if we are going through I2PTunnelHTTPClient
         buf.append("Accept-Encoding: ");
         // as of 0.9.23, the proxy passes the Accept-Encoding header through
@@ -1628,6 +1641,16 @@ public class EepGet {
      */
     public void setWriteErrorToOutput() {
         _shouldWriteErrorToOutput = true;
+    }
+
+    /**
+     *  Set the max size without having to use the big constructor.
+     *  Must be called before fetch().
+     *
+     *  @since 0.9.72
+     */
+    public void setMaxSize(long maxSize) {
+        _maxSize = maxSize;
     }
 
     /**
@@ -1937,7 +1960,7 @@ public class EepGet {
 
         public Gunzipper(InputStream in, OutputStream out) {
             _inRaw = in;
-            _out = out;
+            _out = (_maxSize > 0) ? new LimitOutputStream(out, _maxSize) : out;
         }
 
         public void run() {
@@ -1961,6 +1984,40 @@ public class EepGet {
                 } catch (IOException ioe) {}
                 ReusableGZIPInputStream.release(in);
             }
+        }
+    }
+
+    /**
+     * Limit total size to prevent gzip bombs
+     *
+     * @since 0.9.72 adapted from i2ptunnel utils
+     */
+    private static class LimitOutputStream extends FilterOutputStream {
+        private final byte _buf1[];
+        private final long _limit;
+        private long _count;
+
+        /**
+         *  @param done non-null
+         */
+        public LimitOutputStream(OutputStream out, long limit) {
+            super(out);
+            _limit = limit;
+            _buf1 = new byte[1];
+        }
+
+        @Override
+        public void write(int c) throws IOException {
+            _buf1[0] = (byte)c;
+            write(_buf1, 0, 1);
+        }
+
+        @Override
+        public void write(byte buf[], int off, int len) throws IOException {
+            _count += len;
+            if (_count > _limit)
+                throw new IOException("gzip output exceeds max size " + _limit);
+            out.write(buf, off, len);
         }
     }
 }

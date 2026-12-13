@@ -1,5 +1,209 @@
-2026-08-12 zzz
- * i2psnark: Add v2 utility classes (WIP)
+2026-12-10 zzz
+ * Data: Check bounds in key certificate parsing (Gitea #549)
+ * I2NP: Throw checked exception on negative DSM timestamp (Gitea #552)
+ * i2ptunnel: Limit addresshelper cache size (Gitea #550)
+ * Naming: Fix looping on invalid b33 (Gitea #551)
+ * UPnP: Apply upstream cybergarage v2.2.0 changes
+ * Ratchet: Limit next key blocks to two per frame, as per spec
+ * SSU2: Limit inbound message fragment map size (Gitea #547)
+ * SusiDNS: Don't skip nonce check when password is enabled (Gitea #553)
+ * Tunnels:
+   - Add tunnel message bounds check (Gitea #548)
+   - Catch runtime exception on build request/reply type mismatch
+
+2026-12-06 zzz
+ * i2psnark: Add base-uri to CSP (GH #287)
+ * i2ptunnel: Fix decoding of UTF-8 params in local server (GH #234)
+ * Jetty:
+   - Add nosniff and no-referrer headers in eepsite servlet (GH #276)
+   - Use unbounded thread pool queue (GH #306)
+ * Util: Clarify that LAIS is unusable after initialize() throws IOE (GH #246)
+
+2026-12-05 zzz
+ * Console: Restore setting DEBUG log level for individual classes
+ * i2psnark:
+   - Check piece request boundary (GH #286)
+   - Remove old broken code to stuff URL into form via GET (GH #284)
+   - Set content-length to 0 in a 416 response (GH #289)
+ * Streaming: Improve MessageInputStream efficiency (GH #199)
+ * SusiMail: Properly encode UTF-8 SMTP user/pw (GH #291)
+ * Tunnels: Validate bw options before converting to bps (GH #261)
+
+2026-12-04 zzz
+ * Reseed: Enforce max time per host (GH #227)
+ * Util: Enforce max eepget response size on gzipped content (GH #226)
+
+2026-12-02 zzz
+ * Data: Fix writeBytes() for non-standard Destinations
+
+2026-11-30 zzz
+ * i2psnark: Fix string == in servlet (GH #192)
+ * i2ptunnel: Fix parsing of SOCKS UDP IP address
+
+2026-11-22 zzz
+ * i2psnark: Subject ut_metadata piece messages to bandwidth limiter
+ * i2ptunnel:
+   - Fix string == in DCC handlers (GH #190)
+   - Fix string == in getProxyAuth() (GH #191)
+ * NetDB: Catch unchecked blinded key exceptions in BlindCache.rollover()
+ * Streaming:
+   - Bound received sequence gaps (GH #193)
+   - Drop SYNs with nonzero sequence number
+   - Fix packet dup identification when after a sequence gap (GH #194)
+   - Limit NACK array size to 255
+ * SSU2: Limit size of expanded ACK block
+
+2026-11-21 zzz
+ * Crypto:
+   - Fix end index in 4-arg Arrays.fill() calls
+   - Ensure MLKEM.encaps() with a bad pubkey is a checked exception
+ * i2psnark: Escape tracker error messages in UI
+ * i2ptunnel:
+   - Handle HTTP headers with zero or multiple spaces after colon (GH #201)
+   - i2ptunnel: Use consistent chunk length limits (GH #202)
+ * NTCP2:
+   - Fix handling of handshake message 2 with zero padding
+   - Bounds checks in block parsing (GH #239)
+ * SSU2:
+   - Bounds checks in peer test parsing (GH #213)
+   - Fix version checks for PQ peers (GH #215)
+   - Restrict ACK scans to the received window (GH #198)
+ * Streaming: Eliminate offset arg in Packet.readPacket() (GH #241)
+ * Tunnels: Eliminate offset arg in FragmentHandler.receiveTunnelMessage() (GH #259)
+ * Util:
+   - Bound EepGet chunk length parsing (GH #245)
+   - Don't truncate remaining variable to int in EepGet read loop (GH #248)
+   - Fix EepGet Content-Length for UTF8 POST data (GH #244)
+
+2026-11-18 zzz
+ * i2ptunnel: Fix handling of multiple SOCKS 5 auth methods (GH #315)
+
+2026-11-17 zzz
+ * Build: Fix gradle tests (GH #188)
+ * Console: Remove DEBUG as a default logging option
+
+2026-11-15 zzz
+ * Console: Increase CSP nonces to 8 bytes (GH #273)
+ * Jetty: Remove obsolete user field logging in request logs (GH #309)
+ * NTCP: Remove hexdump from exception text (GH #243)
+
+2026-11-13 zzz
+ * Crypto: Remove redundant hash in ChaCha20 wrapper (GH #220)
+ * Jetty: Allow file schemas to prevent startup failure on Java 28 (GH #187)
+
+2026-11-04 2.14.1 (API 0.9.71) released
+
+2026-11-04 zzz
+ * Translations update (Korean)
+
+2026-11-01 zzz
+ * GeoIP 2026-11-01
+ * Util: Strengthen path traversal check (GH #181)
+
+2026-10-28 zzz
+ * Data: Fix size() calculation for non-standard Destinations
+
+2026-10-25 zzz
+ * SAM: Start SAM when router is ready (GH #179)
+ * Transports: Fix NTCP2 PQ outbound connections (GH #180)
+
+2026-10-20 2.14.0 (API 0.9.71) released
+
+2026-10-03 zzz
+ * Reseed update
+
+2026-10-01 zzz
+ * GeoIP 2026-10-01
+
+2026-09-27 zzz
+ * i2psnark: Remove oldest kbucket entry when full
+
+2026-09-19 zzz
+ * i2psnark: Fix file priorities lost after startup check (GH #170)
+
+2026-09-16 zzz
+ * Tunnels:
+   - Don't process dup fragments
+   - Limit size of fragment reassembly map
+
+2026-09-15 zzz
+ * i2psnark: Extend keepalive interval
+ * Transport: force-ipv6 for docker bridge (WIP)
+
+2026-09-13 zzz
+ * i2psnark:
+   - Add all trackers to magnet links
+   - Change backup tracker to UDP
+   - Set next announce based on last response time
+
+2026-09-09 zzz
+ * i2psnark: Request throttle adjustments
+
+2026-09-04 zzz
+ * Addressbook: Check for dest mismatch in action=update
+ * i2psnark:
+   - Catch unbounded bdecode recursion
+   - Improve path traversal checks
+ * i2ptunnel: Fix SOCKS 4/4a downgrade bypass of proxy auth
+ * SAM: Fix DG2/3 subsessions
+
+2026-09-02 zzz
+ * i2psnark: Add js audio playlist controls
+
+2026-09-01 zzz
+ * i2psnark: Check available space when adding torrent files
+
+2026-08-29 zzz
+ * i2psnark:
+   - Show free disk space on add torrent form
+   - Validation fix for UDP URLs without a path part 2
+ * Router: Ensure log gzipper finishes after shutdown signal
+
+2026-08-28 zzz
+ * i2psnark:
+   - Use all trackers in magnet links, not just the first
+   - Allow adding udp tracker URLs without a path on config form
+
+2026-08-26 zzz
+ * I2CP: Add new discardMessage() to session API
+ * i2psnark: Compress UDP connect requests and KRPC DG1 messages
+
+2026-08-25 zzz
+ * i2psnark: Close all RAFs after creating or checking files
+
+2026-08-24 zzz
+ * i2psnark: Only call retransmitRequests() for non-fast peers
+
+2026-08-22 zzz
+ * Build: Improve i2psnark standalone build
+ * i2psnark:
+   - Smooth out request throttling
+   - Magnet xl param support
+
+2026-08-21 zzz
+ * i2psnark: Improve handling of chunks received out-of-order
+
+2026-08-19 zzz
+ * i2psnark: Reduce memory usage when creating/rechecking torrents
+
+2026-08-17 zzz
+ * i2psnark: Fix extraction of metainfo file attributes
+
+2026-08-16 zzz
+ * i2psnark:
+   - Piece hash calc optimization on torrent creation
+   - More v2 WIP
+
+2026-08-14 zzz
+ * i2psnark:
+   - Add dn name param to magnet links
+   - Strict URI encoding for UTF-8
+   - Use MagnetURI for magnet creation in Storage CLI
+
+2026-08-13 zzz
+ * i2psnark:
+   - Add v2 utility classes (WIP)
+   - MagnetURI improvements
 
 2026-08-12 zzz
  * Console, i2psnark: Reload XHR after page becomes visible again

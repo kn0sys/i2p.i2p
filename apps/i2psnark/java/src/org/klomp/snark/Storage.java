@@ -254,17 +254,35 @@ public class Storage implements Closeable
 
     byte[] piece_hashes = new byte[20 * pieces];
 
-    byte[] piece = new byte[piece_size];
+    ByteArray ba;
+    byte[] buf;
+    if (piece_size <= BUFSIZE) {
+        ba = _cache.acquire();
+        buf = ba.getData();
+    } else {
+        ba = null;
+        buf = new byte[Math.min(piece_size, 128*1024)];
+    }
     try {
         for (int i = 0; i < pieces; i++) {
-            int length = getUncheckedPiece(i, piece);
-            digest.update(piece, 0, length);
+            int pclen = getPieceLength(i);
+            int read = 0;
+            while (read < pclen) {
+                int rd = Math.min(buf.length, pclen - read);
+                getUncheckedPiece(i, buf, read, rd);
+                digest.update(buf, 0, rd);
+                read += rd;
+            }
             digest.digest(piece_hashes, 20 * i, 20);
             bitfield.set(i);
         }
     } catch (DigestException de) {
         throw new IOException(de);
+    } finally {
+        close();
     }
+    if (ba != null)
+        _cache.release(ba, false);
     return piece_hashes;
   }
 
@@ -573,7 +591,9 @@ public class Storage implements Closeable
 
   /**
    *  Set the file priorities array.
-   *  Only call this when stopped, but after check()
+   *  Only call this when stopped, may be called within check()
+   *  but only after _torrentFiles is initialized.
+   *
    *  @param p may be null
    *  @since 0.8.1
    */
@@ -839,14 +859,20 @@ public class Storage implements Closeable
                 else if (f.length() != len)
                     useSavedBitField = false;
             }
-          }
-
+        }
         // Sanity check for metainfo file.
         long metalength = metainfo.getTotalLength();
         if (total != metalength)
           throw new IOException("File lengths do not add up "
                                 + total + " != " + metalength);
-      }
+
+        // Now that we have the _torrentFiles list filled in,
+        // call through Snark to SnarkManager back to our setFilePriorites() and setInOrder(),
+        // so that if checkCreateFiles() triggers a config file save, the file priorities
+        // are not lost.
+        if (listener != null)
+            listener.loadSavedFilePriorities();
+    }
     if (useSavedBitField) {
       bitfield = savedBitField;
       needed = metainfo.getPieces() - bitfield.count();
@@ -937,6 +963,8 @@ public class Storage implements Closeable
    *  @since 0.9.15
    */
   private String optFilterName(String name) {
+      if (name.equals(".") || name.equals("..") || name.equals(" ") || name.length() == 0)
+          return "_";
       if (_preserveFileNames)
           return name;
       return filterName(name);
@@ -957,7 +985,7 @@ public class Storage implements Closeable
     String rv = _filterNameCache.get(name);
     if (rv != null)
         return rv;
-    if (name.equals(".") || name.equals(" ") || name.length() == 0) {
+    if (name.equals(".") || name.equals("..") || name.equals(" ") || name.length() == 0) {
         rv = "_";
     } else {
         rv = name;
@@ -1127,6 +1155,7 @@ public class Storage implements Closeable
           try {
               return locked_checkCreateFiles(recheck);
           } finally {
+              close();
               _isChecking = false;
           }
       }
@@ -1212,17 +1241,34 @@ public class Storage implements Closeable
       }
 
     // Check which pieces match and which don't
-    if (resume)
-      {
-        byte[] piece = new byte[piece_size];
+    if (resume) {
+      try {
+        MessageDigest digest = SHA1.getInstance();
+        ByteArray ba;
+        byte[] buf;
+        if (piece_size <= BUFSIZE) {
+            ba = _cache.acquire();
+            buf = ba.getData();
+        } else {
+            ba = null;
+            buf = new byte[Math.min(piece_size, 128*1024)];
+        }
         int file = 0;
         long fileEnd = _torrentFiles.get(0).length;
         long pieceEnd = 0;
-        for (int i = 0; i < pieces; i++)
-          {
+        byte[] hash = new byte[20];
+        for (int i = 0; i < pieces; i++) {
             _checkProgress.set(i);
-            int length = getUncheckedPiece(i, piece);
-            boolean correctHash = metainfo.checkPiece(i, piece, 0, length);
+            int length = getPieceLength(i);
+            int read = 0;
+            while (read < length) {
+                int rd = Math.min(buf.length, length - read);
+                getUncheckedPiece(i, buf, read, rd);
+                digest.update(buf, 0, rd);
+                read += rd;
+            }
+            digest.digest(hash, 0, 20);
+            boolean correctHash = metainfo.checkPiece(i, hash);
             // close as we go so we don't run out of file descriptors
             pieceEnd += length;
             while (fileEnd <= pieceEnd) {
@@ -1243,20 +1289,15 @@ public class Storage implements Closeable
             if (listener != null)
               listener.storageChecked(this, i, correctHash);
           }
+          if (ba != null)
+              _cache.release(ba, false);
+        } catch (DigestException de) {
+          throw new IOException(de);
+        }
       }
 
     _checkProgress.set(pieces);
     _probablyComplete = complete();
-    // close all the files so we don't end up with a zillion open ones;
-    // we will reopen as needed
-    // Now closed above to avoid running out of file descriptors
-    //for (int i = 0; i < rafs.length; i++) {
-    //  synchronized(RAFlock[i]) {
-    //    try {
-    //      closeRAF(i);
-    //    } catch (IOException ioe) {}
-    //  }
-    //}
 
     // do this here so we don't confuse the user during checking
     needed = need;
@@ -1297,8 +1338,9 @@ public class Storage implements Closeable
 
 
   /**
-   * Closes the Storage and makes sure that all RandomAccessFiles are
-   * closed. The Storage is unusable after this.
+   * Make sure that all RandomAccessFiles are
+   * closed. The storage is still usable, files will be reopened
+   * as needed.
    */
   public void close() throws IOException
   {
@@ -1477,12 +1519,6 @@ public class Storage implements Closeable
       return (int)(total_length - ((long)piece * piece_size));
     else
       throw new IndexOutOfBoundsException("no piece: " + piece);
-  }
-
-  private int getUncheckedPiece(int piece, byte[] bs)
-    throws IOException
-  {
-      return getUncheckedPiece(piece, bs, 0, getPieceLength(piece));
   }
 
   private int getUncheckedPiece(int piece, byte[] bs, int off, int length)

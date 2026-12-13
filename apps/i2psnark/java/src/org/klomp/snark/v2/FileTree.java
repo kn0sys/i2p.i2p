@@ -27,9 +27,8 @@ public class FileTree {
      * @param atts entries will be null if none
      */
     public static void addfiles(Map<String, BEValue> tree, int piece_length, List<List<String>> files, List<Long> lengths,
-                                List<MerkleHash> hashes, List<String> base, List<String> atts,
-                                boolean v2Only) throws InvalidBEncodingException {
-        x_addfiles(tree, piece_length, files, lengths, hashes, base, atts, v2Only);
+                                List<MerkleHash> hashes, List<String> base, List<String> atts) throws InvalidBEncodingException {
+        x_addfiles(tree, piece_length, files, lengths, hashes, base, atts);
     }
 
     /**
@@ -39,8 +38,7 @@ public class FileTree {
      * @param atts entries will be null if none
      */
     private static void x_addfiles(Map<String, BEValue> tree, int piece_length, List<List<String>> files, List<Long> lengths,
-                                   List<MerkleHash> hashes, List<String> base, List<String> atts,
-                                   boolean v2Only) throws InvalidBEncodingException {
+                                   List<MerkleHash> hashes, List<String> base, List<String> atts) throws InvalidBEncodingException {
         // must be sorted
         List<String> keys = new ArrayList<String>(tree.keySet());
         if (keys.size() > 1)
@@ -84,7 +82,7 @@ public class FileTree {
                 // go around again
                 base.add(name);
                 Map<String, BEValue> entries = bev.getMap();
-                x_addfiles(entries, piece_length, files, lengths, hashes, base, atts, v2Only);
+                x_addfiles(entries, piece_length, files, lengths, hashes, base, atts);
                 base.remove(base.size() - 1);
             }
         }
@@ -100,11 +98,12 @@ public class FileTree {
      *
      * @param files in/out param
      * @param lengths in/out param
+     * @param hashes in/out param may be null for v1-only
      * @param atts in/out param, must be empty, will be filled up with null or "p"
      * @return true if params were modified.
      */
     public static boolean addPaddingFiles(int piece_length, List<List<String>> files, List<Long> lengths,
-                                          List<String> atts) {
+                                          List<MerkleHash> hashes, List<String> atts) {
         int len = lengths.size();
         if (len <= 1)
             return false;
@@ -126,6 +125,8 @@ public class FileTree {
                 file.add(Long.toString(pad));
                 files.add(i, file);
                 lengths.add(i, Long.valueOf(pad));
+                if (hashes != null)
+                    hashes.add(i, null);
                 atts.add(i, "p");
                 len++;
             }

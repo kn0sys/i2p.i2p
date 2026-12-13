@@ -4,10 +4,13 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
 import net.i2p.data.Base32;
+import net.i2p.data.DataHelper;
 
 /**
  *
@@ -19,6 +22,7 @@ public class MagnetURI {
     private final String _name;
     private final byte[] _ih;
     private final byte[] _ih2;
+    private final long _length;
 
     /** BEP 9 */
     public static final String MAGNET = "magnet:";
@@ -43,6 +47,7 @@ public class MagnetURI {
         String ihash2 = null;
         String name;
         List<String> trackerURLs = null;
+        long length = 0;
         if (url.startsWith(MAGNET)) {
             // magnet:?xt=urn:btih:0691e40aae02e552cfcb57af1dca56214680c0c5&tr=http://tracker2.postman.i2p/announce.php
             List<String> xts = getMultiParam("xt", url);
@@ -56,13 +61,24 @@ public class MagnetURI {
             }
             trackerURLs = getTrackerParam(url);
             name = ihash != null ? ihash : (ihash2 != null ? ihash2 : "");
+            name = name.toUpperCase(Locale.US);
             if (util != null)
                 name = util.getString("Magnet") + ' ' + name;
             else
                 name = "Magnet " + name;
             String dn = getParam("dn", url);
-            if (dn != null)
+            String xl = getParam("xl", url);
+            if (xl != null) {
+                try {
+                    length = Long.parseLong(xl);
+                } catch (NumberFormatException nfe) {}
+            }
+            if (dn != null && length > 0)
+                name += " (" + dn + ' ' + DataHelper.formatSize2(length, false) + "B)";
+            else if (dn != null)
                 name += " (" + dn + ')';
+            else if (length > 0)
+                name += " (" + DataHelper.formatSize2(length, false) + "B)";
         } else if (url.startsWith(MAGGOT)) {
             // maggot://0691e40aae02e552cfcb57af1dca56214680c0c5:0b557bbdf8718e95d352fbe994dec3a383e2ede7
             ihash = url.substring(MAGGOT.length()).trim();
@@ -115,6 +131,7 @@ public class MagnetURI {
         _ih2 = ih2;
         _name = name;
         _trackers = trackerURLs;
+        _length = length;
     }
 
     /**
@@ -131,6 +148,14 @@ public class MagnetURI {
      */
     public byte[] getInfoHashV2() {
         return _ih2;
+    }
+
+    /**
+     * @return the length or 0 if not specified.
+     * @since 0.9.71
+     */
+    public long getLength() {
+        return _length;
     }
 
     /**
@@ -161,7 +186,7 @@ public class MagnetURI {
      *  @since 0.9.71 moved from I2PSnarkServlet
      */
     public static String toMagnetLink(byte[] ih, String announce) {
-        return toMagnetLink(ih, null, announce, null);
+        return toMagnetLink(ih, null, announce, null, 0);
     }
 
     /**
@@ -171,7 +196,18 @@ public class MagnetURI {
      *  @since 0.9.71
      */
     public static String toMagnetLink(byte[] ih, String announce, String basename) {
-        return toMagnetLink(ih, null, announce, basename);
+        return toMagnetLink(ih, null, announce, basename, 0);
+    }
+
+    /**
+     *  @param ih 20 or 32 bytes
+     *  @param announce may be null
+     *  @param basename may be null. NOT URL-escaped.
+     *  @param length 0 if unknown
+     *  @since 0.9.71
+     */
+    public static String toMagnetLink(byte[] ih, String announce, String basename, long length) {
+        return toMagnetLink(ih, null, announce, basename, length);
     }
 
     /**
@@ -179,10 +215,25 @@ public class MagnetURI {
      *  @param ih 32 bytes or null
      *  @param announce may be null
      *  @param basename may be null. NOT URL-escaped.
+     *  @param length 0 if unknown
      *  @return html and URL escaped
      *  @since 0.9.71 moved from I2PSnarkServlet
      */
-    public static String toMagnetLink(byte[] ih, byte[] ih2, String announce, String basename) {
+    public static String toMagnetLink(byte[] ih, byte[] ih2, String announce, String basename, long length) {
+        List<String> alist = announce != null ? Collections.singletonList(announce) : null;
+        return toMagnetLink(ih, ih2, alist, basename, length);
+    }
+
+    /**
+     *  @param ih 20 or 32 bytes
+     *  @param ih 32 bytes or null
+     *  @param announces may be null
+     *  @param basename may be null. NOT URL-escaped.
+     *  @param length 0 if unknown
+     *  @return html and URL escaped
+     *  @since 0.9.71 moved from I2PSnarkServlet
+     */
+    public static String toMagnetLink(byte[] ih, byte[] ih2, Collection<String> announces, String basename, long length) {
         if ((ih.length != 20 && ih.length != 32) ||
             (ih2 != null && ih2.length != 32))
             throw new IllegalArgumentException();
@@ -192,12 +243,17 @@ public class MagnetURI {
            .append(hex);
         if (ih2 != null)
             buf.append("&amp;").append(MAGNET_V2).append(I2PSnarkUtil.toHex(ih2));
-        if (announce != null)
-            buf.append("&amp;tr=").append(announce);
+        if (announces != null) {
+            for (String a : announces) {
+                buf.append("&amp;tr=").append(DataHelper.escapeHTML(a));
+            }
+        }
         if (basename != null) {
             buf.append("&amp;dn=");
             URIUtil.encodePath(buf, basename);
         }
+        if (length > 0)
+            buf.append("&amp;xl=").append(length);
         return buf.toString();
     }
 
@@ -345,6 +401,9 @@ public class MagnetURI {
         String name = muri.getName();
         if (name != null)
             System.out.println("Name                : " + name);
+        long len = muri.getLength();
+        if (len > 0)
+            System.out.println("Length              : " + len);
         List<String> trackers = muri.getTrackerURLs();
         if (trackers != null) {
             for (String t: trackers) {

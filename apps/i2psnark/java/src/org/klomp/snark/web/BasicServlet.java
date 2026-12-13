@@ -245,10 +245,10 @@ class BasicServlet extends HttpServlet
         }
         catch(IOException e)
         {
-            if (_log.shouldLog(Log.WARN))
+            if (_log.shouldInfo())
                 // typical browser abort
                 //_log.warn("Error sending", e);
-                _log.warn("Error sending " + pathInContext + ": " + e);
+                _log.info("Error sending " + pathInContext + ": " + e);
             throw e;
         }
     }
@@ -371,7 +371,7 @@ class BasicServlet extends HttpServlet
         // if there are no satisfiable ranges, send 416 response
         // Completely punt on multiple ranges (unlike Default)
         if (ranges == null || ranges.size() != 1) {
-            writeHeaders(response, content, content_length);
+            writeHeaders(response, content, 0);
             response.setStatus(416);
             response.setHeader("Content-Range", InclusiveByteRange.to416HeaderRangeString(content_length));
             in.close();

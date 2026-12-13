@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.servlet.ServletConfig;
 import javax.servlet.ServletException;
@@ -69,7 +70,6 @@ import org.klomp.snark.bencode.InvalidBEncodingException;
 import org.klomp.snark.dht.DHT;
 import org.klomp.snark.comments.Comment;
 import org.klomp.snark.comments.CommentSet;
-//import org.klomp.snark.v2.MerkleHash;
 
 /**
  *  Refactored to eliminate Jetty dependencies.
@@ -102,8 +102,8 @@ public class I2PSnarkServlet extends BasicServlet {
     public void init(ServletConfig cfg) throws ServletException {
         super.init(cfg);
         String cpath = getServletContext().getContextPath();
-        _contextPath = cpath == "" ? "/" : cpath;
-        _contextName = cpath == "" ? DEFAULT_NAME : cpath.substring(1).replace('/', '_');
+        _contextPath = (cpath == null || cpath.isEmpty()) ? "/" : cpath;
+        _contextName = (cpath == null || cpath.isEmpty()) ? DEFAULT_NAME : cpath.substring(1).replace('/', '_');
         // limited protection against overwriting other config files or directories
         // in case you named your war "router.war"
         // We don't handle bad characters in the context path. Don't do that.
@@ -225,7 +225,7 @@ public class I2PSnarkServlet extends BasicServlet {
         String pOverride = _manager.util().connected() ? null : "";
         String peerString = getQueryString(req, pOverride, null, null, "");
 
-        String cspNonce = Integer.toHexString(_context.random().nextInt());
+        String cspNonce = Long.toHexString(_context.random().nextLong());
         // AJAX for mainsection
         if ("/.ajax/xhr1.html".equals(path)) {
             setHTMLHeaders(resp, cspNonce, false);
@@ -396,6 +396,8 @@ public class I2PSnarkServlet extends BasicServlet {
                 for (Tracker t : sortedTrackers) {
                     if (t.baseURL == null || !t.baseURL.startsWith("http"))
                         continue;
+                    if (t.announceURL == null || !t.announceURL.startsWith("http"))
+                        continue;
                     if (_manager.util().isKnownOpenTracker(t.announceURL))
                         continue;
                     out.write(" <a href=\"" + t.baseURL + "\" class=\"snarkNav nav_tracker\" target=\"_blank\">" + t.name + "</a>\n");
@@ -418,9 +420,6 @@ public class I2PSnarkServlet extends BasicServlet {
             }
         }
 
-        String newURL = req.getParameter("newURL");
-        if (newURL != null && newURL.trim().length() > 0 && req.getMethod().equals("GET"))
-            _manager.addMessage(_t("Click \"Add torrent\" button to fetch torrent"));
         out.write("<div id=\"page\" class=\"page\"><div id=\"mainsection\" class=\"mainsection\">");
 
         String newNonce = getNonce(req.getSession(), false);
@@ -463,7 +462,7 @@ public class I2PSnarkServlet extends BasicServlet {
         resp.setContentType("text/html; charset=UTF-8");
         // "no-store, max-age=0" forces all our images to be reloaded on ajax refresh
         resp.setHeader("Cache-Control", "max-age=86400, no-cache, must-revalidate");
-        resp.setHeader("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'nonce-" + cspNonce + "'; form-action 'self'; frame-ancestors 'self'; object-src 'none'; media-src '" + (allowMedia ? "self" : "none") + "'");
+        resp.setHeader("Content-Security-Policy", "default-src 'self'; base-uri 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'nonce-" + cspNonce + "'; form-action 'self'; frame-ancestors 'self'; object-src 'none'; media-src '" + (allowMedia ? "self" : "none") + "'");
         resp.setDateHeader("Expires", 86400);
         resp.setHeader("Pragma", "no-cache");
         resp.setHeader("X-Frame-Options", "SAMEORIGIN");
@@ -1179,8 +1178,11 @@ public class I2PSnarkServlet extends BasicServlet {
                         // test that it's a valid torrent file, and get the hash to check for dups
                         in = new FileInputStream(tmp);
                         byte[] fileInfoHash = new byte[20];
-                        String name = MetaInfo.getNameAndInfoHash(in, fileInfoHash);
+                        AtomicLong len = new AtomicLong();
+                        String name = MetaInfo.getNameAndInfoHash(in, fileInfoHash, len);
                         try { in.close(); } catch (IOException ioe) {}
+                        if (!checkSize(len.get(), dd))
+                            return;
                         Snark snark = _manager.getTorrentByInfoHash(fileInfoHash);
                         if (snark != null) {
                             _manager.addMessage(_t("Torrent with this info hash is already running: {0}", snark.getBaseName()));
@@ -1283,8 +1285,11 @@ public class I2PSnarkServlet extends BasicServlet {
                             // test that it's a valid torrent file, and get the hash to check for dups
                             in = new FileInputStream(file);
                             byte[] fileInfoHash = new byte[20];
-                            String name = MetaInfo.getNameAndInfoHash(in, fileInfoHash);
+                            AtomicLong len = new AtomicLong();
+                            String name = MetaInfo.getNameAndInfoHash(in, fileInfoHash, len);
                             try { in.close(); } catch (IOException ioe) {}
+                            if (!checkSize(len.get(), dd))
+                                return;
                             Snark snark = _manager.getTorrentByInfoHash(fileInfoHash);
                             if (snark != null) {
                                 _manager.addMessage(_t("Torrent with this info hash is already running: {0}", snark.getBaseName()));
@@ -1762,6 +1767,7 @@ public class I2PSnarkServlet extends BasicServlet {
                         newPriv.add(aurl);
                         _manager.savePrivateTrackers(newPriv);
                     }
+                    _manager.addMessage(_t("Added tracker") + ' ' + DataHelper.escapeHTML(name));
                 } else {
                     _manager.addMessage(_t("Enter valid tracker name and URLs"));
                 }
@@ -1903,7 +1909,7 @@ public class I2PSnarkServlet extends BasicServlet {
             //                   ngettext("1 peer", "{0} peers", knownPeers) + "</a>";
             //else if (isRunning)
             //if (isRunning) {
-                statusString = toThemeImg("trackererror", "", err) + "</td>" +
+                statusString = toThemeImg("trackererror", "", DataHelper.escapeHTML(err)) + "</td>" +
                                "<td class=\"snarkTorrentStatus\"><b>" + _t("Tracker Error") +
                                ":</b> " + curPeers + thinsp(noThinsp) +
                                ngettext("1 peer", "{0} peers", knownPeers);
@@ -2588,10 +2594,15 @@ public class I2PSnarkServlet extends BasicServlet {
         out.write("\"></td></tr>\n");
 
         out.write("<tr><td>&nbsp;<td><span class=\"snarkAddInfo\">");
-        out.write(_t("You can also copy .torrent files to: {0}.", "<code>" + _manager.getDataDir().getAbsolutePath() + "</code>"));
-        out.write("\n");
+        File dir = _manager.getDataDir();
+        out.write(_t("You can also copy .torrent files to: {0}.", "<code>" + dir.getAbsolutePath() + "</code>"));
+        out.write(' ');
         out.write(_t("Removing a .torrent will cause it to stop."));
-        out.write("<br></span></table>\n" +
+        out.write("</span></td></tr>\n<tr><td>&nbsp;<td><span class=\"snarkAddInfo\">");
+        out.write(_t("Free disk space"));
+        out.write(": ");
+        out.write(formatSize(dir.getUsableSpace()));
+        out.write("</span></td></tr></table>\n" +
                   "</div></form></div>");
     }
 
@@ -3066,8 +3077,8 @@ public class I2PSnarkServlet extends BasicServlet {
            .append(_t("Add")).append(":</b></td>" +
                    "<td><input type=\"text\" class=\"trackername\" name=\"tname\" spellcheck=\"false\"></td>" +
                    "<td><input type=\"text\" class=\"trackerhome\" name=\"thurl\" spellcheck=\"false\"></td>" +
-                   "<td><input type=\"radio\" class=\"optbox\" value=\"0\" name=\"add_tracker_type\" checked=\"checked\"></td>" +
-                   "<td><input type=\"radio\" class=\"optbox\" value=\"1\" name=\"add_tracker_type\"></td>" +
+                   "<td><input type=\"radio\" class=\"optbox\" value=\"0\" name=\"add_tracker_type\"></td>" +
+                   "<td><input type=\"radio\" class=\"optbox\" value=\"1\" name=\"add_tracker_type\" checked=\"checked\"></td>" +
                    "<td><input type=\"radio\" class=\"optbox\" value=\"2\" name=\"add_tracker_type\"></td>" +
                    "<td><input type=\"text\" class=\"trackerannounce\" name=\"taurl\" spellcheck=\"false\"></td></tr>\n" +
                    "<tr class=\"spacer\"><td colspan=\"7\">&nbsp;</td></tr>\n" +  // spacer
@@ -3105,15 +3116,43 @@ public class I2PSnarkServlet extends BasicServlet {
         }
         try {
             MagnetURI magnet = new MagnetURI(_manager.util(), url);
-            String name = magnet.getName();
-            byte[] ih = magnet.getInfoHash();
-            if (ih == null)
-                throw new IllegalArgumentException();
-            String trackerURL = magnet.getTrackerURL();
-            _manager.addMagnet(name, ih, trackerURL, true, dataDir);
+            long len = magnet.getLength();
+            if (!checkSize(len, dataDir))
+                return;
+            _manager.addMagnet(magnet, true, true, dataDir, null);
         } catch (IllegalArgumentException iae) {
             _manager.addMessage(_t("Invalid magnet URL {0}", url));
         }
+    }
+
+    /**
+     *  Will this length fit in this directory?
+     *
+     *  @param len size of data
+     *  @param dataDir null to default to snark data directory
+     *  @return true if we have room
+     *  @since 0.9.71
+     */
+    private boolean checkSize(long len, File dataDir) {
+        if (len > 0) {
+            if (dataDir == null)
+                dataDir = _manager.getDataDir();
+            long avail = dataDir.getUsableSpace();
+            if (avail < len) {
+                StringBuilder buf = new StringBuilder();
+                buf.append(_t("Not enough disk space for torrent"));
+                buf.append(" (");
+                buf.append(DataHelper.formatSize2(len, false));
+                buf.append("B) - ");
+                buf.append(_t("Free disk space"));
+                buf.append(": ");
+                buf.append(DataHelper.formatSize2(avail, false));
+                buf.append('B');
+                _manager.addMessage(buf.toString());
+                return false;
+            }
+        }
+        return true;
     }
 
     /** copied from ConfigTunnelsHelper */
@@ -3379,6 +3418,7 @@ public class I2PSnarkServlet extends BasicServlet {
                    "<link rel=\"shortcut icon\" href=\"" + _themePath + "favicon.ico\">\n");
         if (showPriority)
             buf.append("<script src=\"").append(_contextPath).append(WARBASE + "js/folder.js?" + CoreVersion.VERSION + "\" type=\"text/javascript\"></script>\n");
+        buf.append("<script src=\"").append(_contextPath).append(WARBASE + "js/playlist.js?" + CoreVersion.VERSION + "\" type=\"text/javascript\"></script>\n");
         buf.append("</head><body>\n" +
                    "<center><div class=\"snarknavbar\"><a href=\"").append(_contextPath).append("/\" title=\"Torrents\"" +
                    " class=\"snarkNav nav_main\">");
@@ -3435,7 +3475,7 @@ public class I2PSnarkServlet extends BasicServlet {
             MetaInfo meta = snark.getMetaInfo();
             if (!showEdit) {
                 // uncommment when implemented
-                //MerkleHash v2 = meta != null ? meta.getInfoHashV2() : null;
+                //Hash v2 = meta != null ? meta.getInfoHashV2() : null;
                 Object v2 = null;
                 buf.append("<tr><td>");
                 toThemeImg(buf, "details");
@@ -3470,6 +3510,7 @@ public class I2PSnarkServlet extends BasicServlet {
 
             long[] dates = _manager.getSavedAddedAndCompleted(snark);
             String announce = null;
+            Set<String> annlist = new TreeSet<String>();
             if (meta != null && !showEdit) {
                 announce = meta.getAnnounce();
                 if (announce == null)
@@ -3488,7 +3529,6 @@ public class I2PSnarkServlet extends BasicServlet {
                     buf.append("</span></td></tr>");
                 }
                 List<List<String>> alist = meta.getAnnounceList();
-                Set<String> annlist = new TreeSet<String>();
                 if (alist != null && !alist.isEmpty()) {
                     // strip non-i2p trackers
                     for (List<String> alist2 : alist) {
@@ -3611,9 +3651,11 @@ public class I2PSnarkServlet extends BasicServlet {
             if (meta == null || !meta.isPrivate()) {
                 byte[] ih = snark.getInfoHash();
                 // uncommment when implemented
-                //MerkleHash v2 = meta != null ? meta.getInfoHashV2() : null;
+                //Hash v2 = meta != null ? meta.getInfoHashV2() : null;
                 Object v2 = null;
-                String link = MagnetURI.toMagnetLink(ih, announce, snark.getBaseName());
+                if (announce != null)
+                    annlist.add(announce);
+                String link = MagnetURI.toMagnetLink(ih, null, annlist, snark.getBaseName(), snark.getTotalLength());
                 buf.append("<tr><td><a href=\"")
                    .append(link)
                    .append("\">")
@@ -3622,7 +3664,7 @@ public class I2PSnarkServlet extends BasicServlet {
                    .append(_t("Magnet"));
                 if (v2 != null)
                     buf.append(" (v1)");
-                buf.append("</b></td><td><a href=\"")
+                buf.append("</b></td><td class=\"magnet\"><a href=\"")
                    .append(link)
                    .append("\">")
                    .append(link)
@@ -3638,7 +3680,7 @@ public class I2PSnarkServlet extends BasicServlet {
                        .append(toImg("magnet", _t("Magnet link")))
                        .append("</a></td><td><b>")
                        .append(_t("Magnet"))
-                       .append(" (v2)</b></td><td><a href=\"")
+                       .append(" (v2)</b></td><td class=\"magnet\"><a href=\"")
                        .append(link)
                        .append("\">")
                        .append(link)
@@ -3651,7 +3693,7 @@ public class I2PSnarkServlet extends BasicServlet {
                        .append(toImg("magnet", _t("Magnet link")))
                        .append("</a></td><td><b>")
                        .append(_t("Magnet"))
-                       .append(" (v1+v2)</b></td><td><a href=\"")
+                       .append(" (v1+v2)</b></td><td class=\"magnet\"><a href=\"")
                        .append(link)
                        .append("\">")
                        .append(link)
@@ -3869,7 +3911,7 @@ public class I2PSnarkServlet extends BasicServlet {
                 if (isAudio || isVideo) {
                     // HTML5
                     if (isAudio)
-                        buf.append("<audio");
+                        buf.append("<audio preload=\"metadata\"");
                     else
                         buf.append("<div class=\"video-wrapper\"><video class=\"video\"");
                     // strip trailing slash
@@ -3997,7 +4039,34 @@ public class I2PSnarkServlet extends BasicServlet {
 
         // playlist button
         if (hasCompleteAudio(fileList, storage, remainingArray)) {
-            buf.append("<tr><td colspan=\"" + (showPriority ? '5' : '4') + "\" class=\"ParentDir\">" +
+            // js play buttons
+            // js will initialize playall to control (visible)
+            buf.append("<tr><td class=\"snarkFileIcon\" colspan=\"2\">\n");
+            buf.append("<a class=\"controld script\" id=\"playall\" href=\"#\">")
+               .append(toThemeImg("start_all")).append(_t("Play All"))
+               .append("</a>\n");
+            //buf.append("<a class=\"controld script\" id=\"playprev\" href=\"#\">").append(toImg("cancel")).append(_t("Play Previous")).append("</a>\n");
+            String alt = _t("Play Previous");
+            buf.append("<a class=\"controld script\" id=\"playprev\" href=\"#\">")
+               .append(toThemeImg("previous", alt, alt))
+               .append("</a>\n");
+            //buf.append("<a class=\"controld script\" id=\"playpause\" href=\"#\">").append(toImg("cancel")).append(_t("Pause")).append("</a>\n");
+            alt = _t("Pause");
+            buf.append("<a class=\"controld script\" id=\"playpause\" href=\"#\">")
+               .append(toThemeImg("cancel", alt, alt))
+               .append("</a>\n");
+            //buf.append("<a class=\"controld script\" id=\"playresume\" href=\"#\">").append(toImg("cancel")).append(_t("Resume")).append("</a>\n");
+            alt = _t("Resume");
+            buf.append("<a class=\"controld script\" id=\"playresume\" href=\"#\">")
+               .append(toThemeImg("recheck", alt, alt))
+               .append("</a>\n");
+            //buf.append("<a class=\"controld script\" id=\"playnext\" href=\"#\">").append(toImg("cancel")).append(_t("Play Next")).append("</a>\n");
+            alt = _t("Play Next");
+            buf.append("<a class=\"controld script\" id=\"playnext\" href=\"#\">")
+               .append(toThemeImg("next", alt, alt))
+               .append("</a>\n");
+            buf.append("<span id=\"playing\"></span>\n");
+            buf.append("<td class=\"snarkFileSize\" colspan=\"" + (showPriority ? '3' : '2') + "\">" +
                        "<a href=\"").append(base).append("?playlist");
             if (sortParam != null && !"0".equals(sortParam) && !"1".equals(sortParam))
                 buf.append("&amp;sort=").append(sortParam);
@@ -4009,6 +4078,7 @@ public class I2PSnarkServlet extends BasicServlet {
         boolean showSaveButton = false;
         boolean rowEven = true;
         boolean inOrder = storage != null && storage.getInOrder();
+        int audioindex = 0;
         for (Sorters.FileAndIndex fai : fileList)
         {
             //String encoded = encodePath(ls[i].getName());
@@ -4078,7 +4148,7 @@ public class I2PSnarkServlet extends BasicServlet {
             buf.append("<td class=\"snarkFileIcon\">");
             String preview = null;
             if (complete ||
-                (isAudio && fai.preview > 100*1024) ||
+                (isAudio && fai.preview > 400*1024) ||
                 (isVideo && fai.preview > 5*1024*1024 && fai.preview / (double) fai.length >= 0.01d)) {
                 String ppath = complete ? path : path + "?limit=" + fai.preview;
                 if (!complete) {
@@ -4089,10 +4159,11 @@ public class I2PSnarkServlet extends BasicServlet {
                 if (isAudio || isVideo) {
                     // HTML5
                     if (isAudio)
-                        buf.append("<audio");
+                        buf.append("<audio preload=\"metadata\" class=\"audio\" audioindex=\"").append(audioindex++)
+                           .append("\" audioname=\"").append(DataHelper.escapeHTML(item.getName())).append('"');
                     else
                         buf.append("<div class=\"video-wrapper\"><video class=\"video\"");
-                    buf.append(" controls><source src=\"").append(ppath).append("\" type=\"").append(mime).append("\">");
+                    buf.append(" loading=\"lazy\" controls><source src=\"").append(ppath).append("\" type=\"").append(mime).append("\">");
                 }
                 buf.append("<a href=\"").append(ppath).append("\">");
                 if (mime.startsWith("image/")) {
@@ -4782,6 +4853,7 @@ public class I2PSnarkServlet extends BasicServlet {
      *  Icon file in the .war. Always 16x16.
      *
      *  @param icon name without the ".png"
+     *  @param altText non-null, must be HTML-escaped
      *  @since 0.8.2
      */
     private String toImg(String icon, String altText) {
@@ -4812,8 +4884,8 @@ public class I2PSnarkServlet extends BasicServlet {
      *  Image file in the theme.
      *
      *  @param image name without the ".png"
-     *  @param altText non-null
-     *  @param titleText non-null
+     *  @param altText non-null, must be HTML-escaped
+     *  @param titleText non-null, must be HTML-escaped
      *  @since 0.9.16
      */
     private String toThemeImg(String image, String altText, String titleText) {
@@ -4826,8 +4898,8 @@ public class I2PSnarkServlet extends BasicServlet {
      *  Image file in the theme.
      *
      *  @param image name without the ".png"
-     *  @param altText non-null
-     *  @param titleText non-null
+     *  @param altText non-null, must be HTML-escaped
+     *  @param titleText non-null, must be HTML-escaped
      *  @since 0.9.16
      */
     private void toThemeImg(StringBuilder buf, String image, String altText, String titleText) {
